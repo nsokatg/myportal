@@ -810,33 +810,84 @@
                 const [coords, jmaCode] = document.getElementById("city").value.split("|");
                 const [lat, lon] = coords.split(",");
 
-                const jmaUrl = `https://www.jma.go.jp/bosai/forecast/data/forecast/${jmaCode}.json`;
-                const jmaRes = await fetch(jmaUrl);
-                const jmaData = await jmaRes.json();
-
-                const todayWeather = jmaData[0].timeSeries[0].areas[0].weathers[0];
-                const rawJmaTemps = jmaData[0].timeSeries[2]?.areas[0]?.temps || [];
-                const jmaTemps = rawJmaTemps.map(t => parseFloat(t)).filter(t => !isNaN(t));
-
-                let maxTemp = jmaTemps.length > 0 ? Math.max(...jmaTemps) : "--";
-                let minTemp = jmaTemps.length > 0 ? Math.min(...jmaTemps) : "--";
-
-                document.getElementById("nowWeather").innerHTML = 
-                    `<b>${todayWeather}</b><br><small>最高: ${maxTemp}℃ / 最低: ${minTemp}℃</small>`;
-
-                const omUrl = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&hourly=temperature_2m,weathercode&timezone=Asia%2FTokyo`;
-                const omRes = await fetch(omUrl);
-                const omData = await omRes.json();
-
                 const now = new Date();
                 const year = now.getFullYear();
                 const month = String(now.getMonth() + 1).padStart(2, '0');
                 const date = String(now.getDate()).padStart(2, '0');
                 const hours = String(now.getHours()).padStart(2, '0');
-                const targetTimeStr = `${year}-${month}-${date}T${hours}:00`;
+                const todayPrefix = `${year}-${month}-${date}`;
 
+                // 1. 気象庁データ取得（timeDefines から「今日」の日付に一致する天気を抽出）
+                const jmaUrl = `https://www.jma.go.jp/bosai/forecast/data/forecast/${jmaCode}.json`;
+                const jmaRes = await fetch(jmaUrl);
+                const jmaData = await jmaRes.json();
+
+                const weatherSeries = jmaData[0]?.timeSeries?.[0];
+                const weatherDefines = weatherSeries?.timeDefines || [];
+                const weathers = weatherSeries?.areas?.[0]?.weathers || [];
+
+                let weatherIdx = weatherDefines.findIndex(t => {
+                    const d = new Date(t);
+                    const ty = d.getFullYear();
+                    const tm = String(d.getMonth() + 1).padStart(2, '0');
+                    const td = String(d.getDate()).padStart(2, '0');
+                    return `${ty}-${tm}-${td}` === todayPrefix;
+                });
+
+                if (weatherIdx === -1) weatherIdx = 0;
+                const todayWeather = weathers[weatherIdx] || "取得不可";
+
+                // 2. Open-Meteoデータ取得（dailyの最高・最低気温 ＋ hourlyの6時間予報）
+                const omUrl = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&daily=temperature_2m_max,temperature_2m_min&hourly=temperature_2m,weathercode&timezone=Asia%2FTokyo`;
+                const omRes = await fetch(omUrl);
+                const omData = await omRes.json();
+
+                let maxTemp = "--";
+                let minTemp = "--";
+
+                // daily配列から「本日」のインデックスを検索
+                const dailyTimes = omData.daily?.time || [];
+                const dayIdx = dailyTimes.indexOf(todayPrefix);
+
+                if (dayIdx !== -1) {
+                    const dMax = omData.daily.temperature_2m_max?.[dayIdx];
+                    const dMin = omData.daily.temperature_2m_min?.[dayIdx];
+                    if (typeof dMax === "number" && !isNaN(dMax)) {
+                        maxTemp = Math.round(dMax * 10) / 10;
+                    }
+                    if (typeof dMin === "number" && !isNaN(dMin)) {
+                        minTemp = Math.round(dMin * 10) / 10;
+                    }
+                }
+
+                // 万が一 daily が取れない場合は hourly の本日分から算出
+                if (maxTemp === "--" || minTemp === "--") {
+                    const todayOmTemps = (omData.hourly?.time || [])
+                        .map((tStr, i) => ({
+                            temp: omData.hourly.temperature_2m?.[i],
+                            isToday: tStr.startsWith(todayPrefix)
+                        }))
+                        .filter(item => item.isToday && typeof item.temp === "number" && !isNaN(item.temp))
+                        .map(item => Math.round(item.temp * 10) / 10);
+
+                    if (todayOmTemps.length > 0) {
+                        if (maxTemp === "--") maxTemp = Math.max(...todayOmTemps);
+                        if (minTemp === "--") minTemp = Math.min(...todayOmTemps);
+                    }
+                }
+
+                document.getElementById("nowWeather").innerHTML = 
+                    `<b>${todayWeather}</b><br><small>最高: ${maxTemp}℃ / 最低: ${minTemp}℃</small>`;
+
+                // 3. これからの6時間予報
+                const targetTimeStr = `${todayPrefix}T${hours}:00`;
                 let idx = omData.hourly.time.indexOf(targetTimeStr);
-                if (idx === -1) idx = 0;
+
+                if (idx === -1) {
+                    const nowTs = now.getTime();
+                    idx = omData.hourly.time.findIndex(tStr => new Date(tStr).getTime() >= nowTs);
+                    if (idx === -1) idx = 0;
+                }
 
                 let out = "";
                 tempSeries = [];
