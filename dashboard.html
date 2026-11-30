@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Ｄａｓｈｂｏａｒｄ</title>
     <style>
-        * {
+        *, *::before, *::after {
             box-sizing: border-box;
         }
 
@@ -685,11 +685,11 @@
         </header>
 
         <div class="controls">
-            <select id="city" onchange="loadWeather()">
-                <option value="33.5902,130.4017|400000" selected>福岡</option>
-                <option value="35.6895,139.6917|130000">東京</option>
-                <option value="34.6937,135.5023|270000">大阪</option>
-                <option value="43.0642,141.3469|016000">札幌</option>
+            <select id="city" onchange="handleCityChange()">
+                <option value="33.5902,130.4017|400000|0" selected>福岡</option>
+                <option value="35.6895,139.6917|130000|0">東京</option>
+                <option value="34.6937,135.5023|270000|0">大阪</option>
+                <option value="43.0642,141.3469|016000|0">札幌</option>
             </select>
             <button onclick="loadWeather()">天気更新</button>
 
@@ -787,6 +787,8 @@
         }
 
         // --- 天気関連のロジック ---
+        const WEATHER_CITY_STORAGE_KEY = "portal_weather_city_v1";
+
         function getWeatherInfo(code) {
             const map = {
                 0:  { text: "快晴", icon: "☀️" },
@@ -794,124 +796,202 @@
                 2:  { text: "薄曇り", icon: "⛅" },
                 3:  { text: "曇り", icon: "☁️" },
                 45: { text: "霧", icon: "🌫" },
-                51: { text: "小雨", icon: "🌧" },
-                61: { text: "雨", icon: "☔" },
-                80: { text: "にわか雨", icon: "🌦" },
-                95: { text: "雷雨", icon: "⚡" }
+                48: { text: "着氷性の霧", icon: "🌫" },
+                51: { text: "弱い霧雨", icon: "🌧" },
+                53: { text: "霧雨", icon: "🌧" },
+                55: { text: "強い霧雨", icon: "🌧" },
+                56: { text: "弱い着氷性霧雨", icon: "🌧" },
+                57: { text: "強い着氷性霧雨", icon: "🌧" },
+                61: { text: "弱い雨", icon: "☔" },
+                63: { text: "雨", icon: "☔" },
+                65: { text: "強い雨", icon: "☔" },
+                66: { text: "弱い着氷性雨", icon: "☔" },
+                67: { text: "強い着氷性雨", icon: "☔" },
+                71: { text: "弱い雪", icon: "❄️" },
+                73: { text: "雪", icon: "❄️" },
+                75: { text: "強い雪", icon: "❄️" },
+                77: { text: "霧雪・雪あられ", icon: "❄️" },
+                80: { text: "弱いにわか雨", icon: "🌦" },
+                81: { text: "にわか雨", icon: "🌦" },
+                82: { text: "激しいにわか雨", icon: "🌦" },
+                85: { text: "弱いにわか雪", icon: "🌨" },
+                86: { text: "にわか雪", icon: "🌨" },
+                95: { text: "雷雨", icon: "⚡" },
+                96: { text: "ひょうを伴う雷雨", icon: "⚡" },
+                99: { text: "強いひょうを伴う雷雨", icon: "⚡" }
             };
-            return map[code] || { text: "不明", icon: "❓" };
+            return map[code] || { text: `コード(${code})`, icon: "❓" };
+        }
+
+        function roundTemp(val) {
+            return (typeof val === "number" && !isNaN(val)) ? Math.round(val * 10) / 10 : null;
+        }
+
+        function formatDateKey(dateObj) {
+            const y = dateObj.getFullYear();
+            const m = String(dateObj.getMonth() + 1).padStart(2, "0");
+            const d = String(dateObj.getDate()).padStart(2, "0");
+            return `${y}-${m}-${d}`;
+        }
+
+        function restoreSavedCity() {
+            const saved = localStorage.getItem(WEATHER_CITY_STORAGE_KEY);
+            if (!saved) return;
+            const selectEl = document.getElementById("city");
+            const exists = Array.from(selectEl.options).some(opt => opt.value === saved);
+            if (exists) {
+                selectEl.value = saved;
+            }
+        }
+
+        function handleCityChange() {
+            const selectEl = document.getElementById("city");
+            localStorage.setItem(WEATHER_CITY_STORAGE_KEY, selectEl.value);
+            loadWeather();
         }
 
         let tempSeries = [];
 
+        async function fetchJmaTodayWeather(jmaCode, areaIdx, todayPrefix) {
+            const jmaUrl = `https://www.jma.go.jp/bosai/forecast/data/forecast/${jmaCode}.json`;
+            const res = await fetch(jmaUrl, { cache: "no-store" });
+            if (!res.ok) throw new Error(`JMA HTTP ${res.status}`);
+            const data = await res.json();
+
+            const weatherSeries = data?.[0]?.timeSeries?.[0];
+            const weatherDefines = weatherSeries?.timeDefines || [];
+            const areas = weatherSeries?.areas || [];
+            const targetArea = areas[areaIdx] || areas[0];
+            const weathers = targetArea?.weathers || [];
+
+            let weatherIdx = weatherDefines.findIndex(t => formatDateKey(new Date(t)) === todayPrefix);
+            if (weatherIdx === -1) weatherIdx = 0;
+
+            return {
+                areaName: targetArea?.area?.name || "",
+                weatherText: weathers[weatherIdx] || "取得不可"
+            };
+        }
+
+        async function fetchOpenMeteoForecast(lat, lon) {
+            const omUrl = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&daily=temperature_2m_max,temperature_2m_min&hourly=temperature_2m,weathercode&timezone=Asia%2FTokyo`;
+            const res = await fetch(omUrl, { cache: "no-store" });
+            if (!res.ok) throw new Error(`Open-Meteo HTTP ${res.status}`);
+            return await res.json();
+        }
+
         async function loadWeather() {
-            try {
-                const [coords, jmaCode] = document.getElementById("city").value.split("|");
-                const [lat, lon] = coords.split(",");
+            const nowWeatherEl = document.getElementById("nowWeather");
+            const forecastWeatherEl = document.getElementById("forecastWeather");
 
-                const now = new Date();
-                const year = now.getFullYear();
-                const month = String(now.getMonth() + 1).padStart(2, '0');
-                const date = String(now.getDate()).padStart(2, '0');
-                const hours = String(now.getHours()).padStart(2, '0');
-                const todayPrefix = `${year}-${month}-${date}`;
+            const [coords, jmaCode, areaIdxStr] = document.getElementById("city").value.split("|");
+            const [lat, lon] = coords.split(",");
+            const areaIdx = parseInt(areaIdxStr || "0", 10);
 
-                // 1. 気象庁データ取得（timeDefines から「今日」の日付に一致する天気を抽出）
-                const jmaUrl = `https://www.jma.go.jp/bosai/forecast/data/forecast/${jmaCode}.json`;
-                const jmaRes = await fetch(jmaUrl);
-                const jmaData = await jmaRes.json();
+            const now = new Date();
+            const hours = String(now.getHours()).padStart(2, "0");
+            const todayPrefix = formatDateKey(now);
 
-                const weatherSeries = jmaData[0]?.timeSeries?.[0];
-                const weatherDefines = weatherSeries?.timeDefines || [];
-                const weathers = weatherSeries?.areas?.[0]?.weathers || [];
+            const [jmaResult, omResult] = await Promise.allSettled([
+                fetchJmaTodayWeather(jmaCode, areaIdx, todayPrefix),
+                fetchOpenMeteoForecast(lat, lon)
+            ]);
 
-                let weatherIdx = weatherDefines.findIndex(t => {
-                    const d = new Date(t);
-                    const ty = d.getFullYear();
-                    const tm = String(d.getMonth() + 1).padStart(2, '0');
-                    const td = String(d.getDate()).padStart(2, '0');
-                    return `${ty}-${tm}-${td}` === todayPrefix;
-                });
+            // 1. 本日の概況 + 最高/最低気温
+            let todayWeather = "取得不可";
+            let areaLabel = "";
+            if (jmaResult.status === "fulfilled") {
+                todayWeather = jmaResult.value.weatherText;
+                areaLabel = jmaResult.value.areaName ? `（${jmaResult.value.areaName}）` : "";
+            } else {
+                console.error("気象庁データ取得失敗:", jmaResult.reason);
+            }
 
-                if (weatherIdx === -1) weatherIdx = 0;
-                const todayWeather = weathers[weatherIdx] || "取得不可";
+            let maxTemp = "--";
+            let minTemp = "--";
 
-                // 2. Open-Meteoデータ取得（dailyの最高・最低気温 ＋ hourlyの6時間予報）
-                const omUrl = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&daily=temperature_2m_max,temperature_2m_min&hourly=temperature_2m,weathercode&timezone=Asia%2FTokyo`;
-                const omRes = await fetch(omUrl);
-                const omData = await omRes.json();
-
-                let maxTemp = "--";
-                let minTemp = "--";
-
-                // daily配列から「本日」のインデックスを検索
+            if (omResult.status === "fulfilled") {
+                const omData = omResult.value;
                 const dailyTimes = omData.daily?.time || [];
                 const dayIdx = dailyTimes.indexOf(todayPrefix);
 
-                if (dayIdx !== -1) {
-                    const dMax = omData.daily.temperature_2m_max?.[dayIdx];
-                    const dMin = omData.daily.temperature_2m_min?.[dayIdx];
-                    if (typeof dMax === "number" && !isNaN(dMax)) {
-                        maxTemp = Math.round(dMax * 10) / 10;
-                    }
-                    if (typeof dMin === "number" && !isNaN(dMin)) {
-                        minTemp = Math.round(dMin * 10) / 10;
-                    }
-                }
+                const parsedMax = dayIdx !== -1 ? roundTemp(omData.daily.temperature_2m_max?.[dayIdx]) : null;
+                const parsedMin = dayIdx !== -1 ? roundTemp(omData.daily.temperature_2m_min?.[dayIdx]) : null;
 
-                // 万が一 daily が取れない場合は hourly の本日分から算出
-                if (maxTemp === "--" || minTemp === "--") {
-                    const todayOmTemps = (omData.hourly?.time || [])
-                        .map((tStr, i) => ({
-                            temp: omData.hourly.temperature_2m?.[i],
-                            isToday: tStr.startsWith(todayPrefix)
-                        }))
-                        .filter(item => item.isToday && typeof item.temp === "number" && !isNaN(item.temp))
-                        .map(item => Math.round(item.temp * 10) / 10);
+                let finalMax = parsedMax;
+                let finalMin = parsedMin;
 
-                    if (todayOmTemps.length > 0) {
-                        if (maxTemp === "--") maxTemp = Math.max(...todayOmTemps);
-                        if (minTemp === "--") minTemp = Math.min(...todayOmTemps);
+                if (finalMax === null || finalMin === null) {
+                    const hourlyTimes = omData.hourly?.time || [];
+                    const hourlyTemps = omData.hourly?.temperature_2m || [];
+                    const todayTemps = hourlyTimes
+                        .map((tStr, i) => (tStr.startsWith(todayPrefix) ? roundTemp(hourlyTemps[i]) : null))
+                        .filter(v => v !== null);
+
+                    if (todayTemps.length > 0) {
+                        if (finalMax === null) finalMax = Math.max(...todayTemps);
+                        if (finalMin === null) finalMin = Math.min(...todayTemps);
                     }
                 }
 
-                document.getElementById("nowWeather").innerHTML = 
-                    `<b>${todayWeather}</b><br><small>最高: ${maxTemp}℃ / 最低: ${minTemp}℃</small>`;
+                if (finalMax !== null) maxTemp = finalMax;
+                if (finalMin !== null) minTemp = finalMin;
+            } else {
+                console.error("Open-Meteoデータ取得失敗:", omResult.reason);
+            }
 
-                // 3. これからの6時間予報
+            if (jmaResult.status === "rejected" && omResult.status === "rejected") {
+                nowWeatherEl.innerHTML = `<span style="color:#d9534f;">取得失敗</span><br><small>通信状態やネットワーク制限を確認してください</small>`;
+                forecastWeatherEl.innerHTML = `<span style="color:#d9534f;">取得失敗</span>`;
+                tempSeries = [];
+                drawGraph();
+                return;
+            }
+
+            nowWeatherEl.innerHTML =
+                `<b>${todayWeather}</b> <small style="color:#666;">${areaLabel}</small><br><small>最高: ${maxTemp}℃ / 最低: ${minTemp}℃</small>`;
+
+            // 2. これからの6時間予報 + 気温推移配列
+            tempSeries = [];
+            if (omResult.status === "fulfilled") {
+                const omData = omResult.value;
+                const times = omData.hourly?.time || [];
+                const temps = omData.hourly?.temperature_2m || [];
+                const codes = omData.hourly?.weathercode || [];
+
                 const targetTimeStr = `${todayPrefix}T${hours}:00`;
-                let idx = omData.hourly.time.indexOf(targetTimeStr);
+                let idx = times.indexOf(targetTimeStr);
 
                 if (idx === -1) {
                     const nowTs = now.getTime();
-                    idx = omData.hourly.time.findIndex(tStr => new Date(tStr).getTime() >= nowTs);
+                    idx = times.findIndex(tStr => new Date(tStr).getTime() >= nowTs);
                     if (idx === -1) idx = 0;
                 }
 
                 let out = "";
-                tempSeries = [];
-
                 for (let i = 1; i <= 6; i++) {
                     const targetIdx = idx + i;
-                    const tStr = omData.hourly.time[targetIdx];
+                    const tStr = times[targetIdx];
                     if (!tStr) break;
 
                     const h = parseInt(tStr.split("T")[1].split(":")[0], 10);
-                    const temp = Math.round(omData.hourly.temperature_2m[targetIdx] * 10) / 10;
-                    const wCode = omData.hourly.weathercode[targetIdx];
+                    const roundedTemp = roundTemp(temps[targetIdx]);
+                    const tempDisplay = roundedTemp !== null ? `${roundedTemp}℃` : "--℃";
+                    const wCode = codes[targetIdx];
                     const info = getWeatherInfo(wCode);
 
-                    out += `<b>${h}時</b>: ${temp}℃ ${info.icon} ${info.text}<br>`;
-                    tempSeries.push(temp);
+                    out += `<b>${h}時</b>: ${tempDisplay} ${info.icon} ${info.text}<br>`;
+                    if (roundedTemp !== null) {
+                        tempSeries.push(roundedTemp);
+                    }
                 }
 
-                document.getElementById("forecastWeather").innerHTML = out;
-                drawGraph();
-            } catch (e) {
-                console.error(e);
-                document.getElementById("nowWeather").innerText = "取得失敗";
-                document.getElementById("forecastWeather").innerText = "取得失敗";
+                forecastWeatherEl.innerHTML = out || "予報データなし";
+            } else {
+                forecastWeatherEl.innerHTML = `<span style="color:#888;">時間別予報を取得できませんでした</span>`;
             }
+
+            drawGraph();
         }
 
         function drawGraph() {
@@ -920,30 +1000,35 @@
 
             const dpr = window.devicePixelRatio || 1;
             const rect = canvas.getBoundingClientRect();
-            
-            canvas.width = rect.width * dpr;
-            canvas.height = 95 * dpr;
-            ctx.scale(dpr, dpr);
-
-            const width = rect.width;
+            const width = Math.max(rect.width, 100);
             const height = 95;
 
-            ctx.clearRect(0, 0, width, height);
-            if (tempSeries.length === 0 || tempSeries.some(isNaN)) return;
+            canvas.width = width * dpr;
+            canvas.height = height * dpr;
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-            const padding = 15;
+            ctx.clearRect(0, 0, width, height);
+            if (tempSeries.length === 0 || tempSeries.some(isNaN)) {
+                ctx.font = "11px sans-serif";
+                ctx.fillStyle = "#8491A5";
+                ctx.textAlign = "center";
+                ctx.fillText("気温データなし", width / 2, height / 2);
+                return;
+            }
+
+            const padding = 16;
             const min = Math.min(...tempSeries);
             const max = Math.max(...tempSeries);
             const range = (max - min) || 1;
-            const stepX = (width - padding * 2) / (tempSeries.length - 1 || 1);
+            const stepX = tempSeries.length > 1 ? (width - padding * 2) / (tempSeries.length - 1) : 0;
 
             ctx.beginPath();
             ctx.strokeStyle = "#5299F5";
             ctx.lineWidth = 2;
 
             tempSeries.forEach((temp, i) => {
-                const x = padding + i * stepX;
-                const y = height - padding - ((temp - min) / range) * (height - padding * 2);
+                const x = tempSeries.length > 1 ? padding + i * stepX : width / 2;
+                const y = height - padding - ((temp - min) / range) * (height - padding * 2 - 6);
 
                 if (i === 0) ctx.moveTo(x, y);
                 else ctx.lineTo(x, y);
@@ -951,8 +1036,8 @@
             ctx.stroke();
 
             tempSeries.forEach((temp, i) => {
-                const x = padding + i * stepX;
-                const y = height - padding - ((temp - min) / range) * (height - padding * 2);
+                const x = tempSeries.length > 1 ? padding + i * stepX : width / 2;
+                const y = height - padding - ((temp - min) / range) * (height - padding * 2 - 6);
 
                 ctx.beginPath();
                 ctx.arc(x, y, 2.5, 0, Math.PI * 2);
@@ -960,6 +1045,7 @@
                 ctx.fill();
 
                 ctx.font = "10px sans-serif";
+                ctx.fillStyle = "#344054";
                 ctx.textAlign = "center";
                 ctx.fillText(`${temp}℃`, x, y - 6);
             });
@@ -1310,6 +1396,7 @@
         }
 
         // 初期ロード実行
+        restoreSavedCity();
         loadWeather();
         renderTodos();
         renderNotes();
