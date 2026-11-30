@@ -674,7 +674,6 @@
             .memo-container { grid-template-columns: 1fr; }
             .sticky-note { min-height: 135px; }
         }
-
     </style>
 </head>
 <body>
@@ -1013,7 +1012,6 @@
 
                 left.appendChild(checkbox);
 
-                // urlが指定されている場合はリンク要素、指定されていない場合は通常テキストとして描画
                 if (todo.url) {
                     const linkA = document.createElement("a");
                     linkA.href = todo.url;
@@ -1157,7 +1155,6 @@
                 const createdTime = note.createdAt || formatTimestamp(Number(note.id));
                 card.dataset.createdat = createdTime;
 
-                // タイムスタンプ表示用要素
                 const timestampEl = document.createElement("div");
                 timestampEl.className = "sticky-timestamp";
                 timestampEl.textContent = `作成: ${createdTime}`;
@@ -1172,7 +1169,6 @@
                 const leftGroup = document.createElement("div");
                 leftGroup.className = "footer-left-group";
 
-                // カラーパレット
                 const palette = document.createElement("div");
                 palette.className = "color-palette";
                 const colors = ["yellow", "pink", "green", "blue", "purple"];
@@ -1190,7 +1186,6 @@
                     palette.appendChild(dot);
                 });
 
-                // 文字サイズ切替ボタン
                 const sizeBtn = document.createElement("button");
                 sizeBtn.className = "size-btn";
                 updateSizeButtonLabel(sizeBtn, note.size || 'medium');
@@ -1211,7 +1206,6 @@
                 leftGroup.appendChild(palette);
                 leftGroup.appendChild(sizeBtn);
 
-                // アクションボタン
                 const actionBtns = document.createElement("div");
                 actionBtns.className = "action-btns";
 
@@ -1223,7 +1217,6 @@
                     saveNotes();
                 };
 
-                // ふせんの内容をToDoに送るボタン
                 const todoSendBtn = document.createElement("button");
                 todoSendBtn.className = "todo-send-btn";
                 todoSendBtn.textContent = "ToDoへ";
@@ -1252,7 +1245,6 @@
                 footer.appendChild(leftGroup);
                 footer.appendChild(actionBtns);
 
-                // 要素を組み立ててカードに追加
                 card.appendChild(timestampEl);
                 card.appendChild(textarea);
                 card.appendChild(footer);
@@ -1286,7 +1278,6 @@
             }
         }
 
-        // ToDo項目を指定して新しいふせんを作成する関数
         function copyTodoToNote(todoText) {
             const notes = getNotes();
             const now = Date.now();
@@ -1303,7 +1294,6 @@
             document.querySelector(".memo-section").scrollIntoView({ behavior: "smooth" });
         }
 
-        // ふせんの内容を指定して新しいToDoタスクを作成する関数
         function copyNoteToTodo(noteText) {
             const trimmed = noteText.trim();
             if (!trimmed) {
